@@ -1756,8 +1756,9 @@ def copied_base(insl, k, rb):
         return None
     return None
 def jump_masked_not(insl, j):
-    """A zero-guarded complemented index: tst wS,#M; b.eq exit; mvn wS,wS; and xI,xS,#M; ldrsw xE,[xB,xI,lsl #2]; add x18,xE,xB; br x18.
-    Return of the Obra Dinn 1.0.1 main+0x6eea88 / +0x6eeac0 (Unity 2017.4) has seven entries, not eight: M is 7, the tst excludes zero, and the complement maps 1..7 to 6..0.
+    """A zero-guarded complemented index: tst wS,#M; b.eq exit; mvn wS,wS; and xI,xS,#M; ldrsw xE,[xB,xI,lsl #2]; add x18,xE,xB; br x18, or the same guard as
+    and wT,wS,#M; cbz wT,exit. Return of the Obra Dinn 1.0.1 main+0x6eea88 / +0x6eeac0 (Unity 2017.4) has seven entries, not eight: M is 7, the tst excludes zero,
+    and the complement maps 1..7 to 6..0. The Hong Kong Massacre 1.0.1 main+0xeb37e4 (Unity 2019.2) guards the same way with and + cbz.
     Read exactly M entries for a contiguous low-bit mask, only after the older recognizers fail. Straight-line data flow and no entry past the guard are required."""
     ctx = insl[max(0, j - 16):j + 1]
     add = next((p for p in reversed(ctx[:-1]) if p.mnemonic == 'add' and re.fullmatch(r'x18, x\d+, x\d+', p.op_str)), None)
@@ -1774,12 +1775,16 @@ def jump_masked_not(insl, j):
     _, src, imm = mask.op_str.split(', '); n = int(imm[1:], 0)
     if not n or n & (n + 1) or n > 0xffffffff: return None
     test, branch, invert = ctx[km - 3:km]
-    if test.mnemonic != 'tst' or test.op_str != f'w{src[1:]}, {imm}' or branch.mnemonic != 'b.eq' or \
-       invert.mnemonic != 'mvn' or invert.op_str != f'w{src[1:]}, w{src[1:]}': return None
+    dst = test.op_str.split(', ')[0] if test.mnemonic == 'and' else None
+    guard = (test.mnemonic == 'tst' and test.op_str == f'w{src[1:]}, {imm}' and branch.mnemonic == 'b.eq') or \
+            (dst is not None and re.fullmatch(rf'(w\d+), w{src[1:]}, {imm}', test.op_str) is not None and
+             dst not in (f'w{src[1:]}', f'w{ent[1:]}', f'w{base[1:]}') and branch.mnemonic == 'cbz' and
+             branch.op_str.split(', ')[0] == dst)
+    if not guard or invert.mnemonic != 'mvn' or invert.op_str != f'w{src[1:]}, w{src[1:]}': return None
     run = ctx[km - 3:]
     if any(b.address != a.address + 4 for a, b in zip(run, run[1:])): return None
     head, end = test.address, insl[j].address
-    if head <= branch.operands[0].imm <= end: return None
+    if head <= branch.operands[-1].imm <= end: return None
     def writes(p, reg):
         if p.mnemonic in ('cmp', 'cmn', 'tst'): return False
         if p.mnemonic in ('bl', 'blr') and int(reg[1:]) <= 18: return True

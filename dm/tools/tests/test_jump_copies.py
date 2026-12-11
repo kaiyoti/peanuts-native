@@ -496,6 +496,23 @@ class MaskedComplement(unittest.TestCase):
         struct.pack_into('<i', IMG, self.TABLE + 24, 0x1000)
         self.assertIsNone(self.run_site(self.words()))
 
+    def words_cbz(self, **over):
+        # The same dispatch with the zero guard as and wT,wS,#M; cbz wT,exit (The Hong Kong Massacre 1.0.1 main+0xeb37e4).
+        w = [ADRP(11, 0, self.TABLE), ADDI(11, 11, self.TABLE & 0xfff),
+             0x12000000 | 2 << 10 | 15 << 5 | 18, 0x34000000 | ((44 - 12) >> 2) << 5 | 18,
+             0x2a2f03ef, 0x924009ef, NOP, 0xb8af796f, ADDR(18, 15, 11), mov(15, 16, False), BR(18), RET] + [NOP] * 7
+        for k, v in over.items(): w[int(k[1:])] = v
+        return w
+
+    def test_and_cbz_guard_reads_exactly_seven_entries(self):
+        self.assertEqual(self.run_site(self.words_cbz()), self.TARGETS)
+
+    def test_and_cbz_guard_must_not_write_the_index_or_another_register(self):
+        self.assertIsNone(self.run_site(self.words_cbz(w2=0x12000000 | 2 << 10 | 15 << 5 | 15)))   # and w15,w15,#7: the mvn would complement the masked value
+        self.assertIsNone(self.run_site(self.words_cbz(w2=0x12000000 | 2 << 10 | 15 << 5 | 11)))   # and w11,w15,#7: it would clobber the table base
+        self.assertIsNone(self.run_site(self.words_cbz(w3=0x34000000 | ((44 - 12) >> 2) << 5 | 17)))   # cbz tests another register
+        self.assertIsNone(self.run_site(self.words_cbz(w2=0x12000000 | 3 << 10 | 15 << 5 | 18)))   # guard mask differs from the mask's
+
     def test_this_tables_targets_cannot_bypass_the_guard(self):
         for target in (12, 16, 20, 28, 40):
             with self.subTest(target=target):
